@@ -1,0 +1,13 @@
+# Run sam from this folder (the Makefile and CI do). Account-specific values (region, artifact bucket,
+# CloudFormation role) are passed as flags from env vars, so nothing about your account lives in the repo.
+version = 0.1
+
+[default.build.parameters]
+cached = true
+
+[default.deploy.parameters]
+stack_name = "dropline-dev"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = false
+fail_on_empty_changeset = false
+parameter_overrides = "Stage=dev DropId=demo BatchSize=100 ConcurrencyCap=20"

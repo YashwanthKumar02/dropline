@@ -1,0 +1,70 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read # the default for every job; only deploy adds id-token
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      dynamodb:
+        # A fresh container per run, so the in-memory store never grows between runs (see Makefile test-int).
+        image: amazon/dynamodb-local:latest
+        ports: ['8000:8000']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - name: Unit tests
+        run: npm test
+      - name: Integration tests + coverage gate (85% lines on api/src)
+        run: npm run test:cov -w api
+      - name: Web build
+        run: npm run build -w web
+
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency: deploy-dev # never two CloudFormation updates of one stack at once
+    permissions:
+      contents: read
+      id-token: write # lets the job ask GitHub for an OIDC token, exchanged for short-lived AWS credentials
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: sam build
+        working-directory: infra
+        # sam's esbuild builder looks for esbuild on PATH; npm ci put it in node_modules/.bin.
+        run: |
+          export PATH="$GITHUB_WORKSPACE/node_modules/.bin:$PATH"
+          sam build
+      - name: sam deploy (dev)
+        working-directory: infra
+        run: >
+          sam deploy
+          --region "${{ vars.AWS_REGION }}"
+          --s3-bucket "${{ vars.SAM_BUCKET }}"
+          --role-arn "${{ vars.CFN_EXEC_ROLE_ARN }}"
+          --no-progressbar

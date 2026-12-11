@@ -1,0 +1,370 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: DropLine - serverless checkout for a limited product release
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+  DropId:
+    Type: String
+    Default: demo
+    Description: The drop the admitter ticks (one drop at a time; see api/src/handlers/admitter.ts)
+  BatchSize:
+    Type: Number
+    Default: 100
+    MinValue: 1
+  TokenSecretParam:
+    Type: String
+    Default: /dropline/dev/token-secret
+    Description: SSM SecureString holding the HMAC secret. Created by hand (CloudFormation can't create SecureStrings).
+  ConcurrencyCap:
+    Type: Number
+    Default: 20
+    MinValue: 0
+    Description: Reserved concurrency per API function. 0 = no reservation (needed if the account limit is 10).
+  AllowedOrigin:
+    Type: String
+    Default: http://localhost:5173
+  AlarmEmail:
+    Type: String
+    Default: ''
+    Description: Optional. Gets the Oversell and DLQ alarms (confirm the subscription email).
+
+Conditions:
+  HasCap: !Not [!Equals [!Ref ConcurrencyCap, 0]]
+  HasEmail: !Not [!Equals [!Ref AlarmEmail, '']]
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [arm64] # ~20% cheaper per GB-second than x86, same code
+    MemorySize: 256
+    Timeout: 10
+    CodeUri: ../api
+    LoggingConfig:
+      LogGroup: !Ref LogGroup # one group inside the stack, so `make destroy` removes the logs too
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref Table
+        TOKEN_SECRET_PARAM: !Ref TokenSecretParam
+        NODE_OPTIONS: --enable-source-maps # stack traces point at the TypeScript, not the minified bundle
+
+Resources:
+  # ---------- Data ----------
+  Table:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete # a personal dev stack: `make destroy` must leave nothing behind
+    UpdateReplacePolicy: Delete
+    Properties:
+      BillingMode: PAY_PER_REQUEST # on-demand: $0 when idle, no capacity to manage
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+        - { AttributeName: GSI1PK, AttributeType: S }
+        - { AttributeName: GSI1SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - { AttributeName: GSI1PK, KeyType: HASH }
+            - { AttributeName: GSI1SK, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES # restock needs the OldImage of TTL-deleted holds
+      TimeToLiveSpecification:
+        Enabled: true
+        AttributeName: expiresAt # the one TTL attribute a table may have; RES, IDEM and RESTOCK all use it
+
+  # ---------- Queues ----------
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600 # 14 days, the maximum: time to investigate
+
+  FulfilmentQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 60 # AWS guidance: at least 6x the consumer's 10 s timeout
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DeadLetterQueue.Arn
+        maxReceiveCount: 3
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    Properties:
+      LogGroupName: !Sub /dropline/${Stage}
+      RetentionInDays: 7
+
+  # ---------- HTTP API ----------
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 200 # caps cost and protects the table; clients see 429 and back off
+        ThrottlingBurstLimit: 200
+      CorsConfiguration:
+        AllowOrigins: [!Ref AllowedOrigin]
+        AllowMethods: [GET, POST]
+        AllowHeaders: [authorization, content-type, idempotency-key]
+        MaxAge: 600
+
+  # ---------- API functions (one per route: each gets only the permissions it needs) ----------
+  SessionFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties: { EntryPoints: [src/handlers/session.ts], Minify: true, Target: es2022, Sourcemap: true }
+    Properties:
+      Handler: session.handler
+      ReservedConcurrentExecutions: !If [HasCap, !Ref ConcurrencyCap, !Ref AWS::NoValue]
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TokenSecretParam}
+      Events:
+        Api: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /session } }
+
+  GetDropFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties: { EntryPoints: [src/handlers/get-drop.ts], Minify: true, Target: es2022, Sourcemap: true }
+    Properties:
+      Handler: get-drop.handler
+      ReservedConcurrentExecutions: !If [HasCap, !Ref ConcurrencyCap, !Ref AWS::NoValue]
+      Policies:
+        - Statement:
+            - { Effect: Allow, Action: dynamodb:GetItem, Resource: !GetAtt Table.Arn }
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TokenSecretParam}
+      Events:
+        Api: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: GET, Path: '/drops/{id}' } }
+
+  JoinQueueFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties: { EntryPoints: [src/handlers/join-queue.ts], Minify: true, Target: es2022, Sourcemap: true }
+    Properties:
+      Handler: join-queue.handler
+      ReservedConcurrentExecutions: !If [HasCap, !Ref ConcurrencyCap, !Ref AWS::NoValue]
+      Policies:
+        - Statement:
+            - { Effect: Allow, Action: [dynamodb:GetItem, dynamodb:UpdateItem, dynamodb:PutItem], Resource: !GetAtt Table.Arn }
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TokenSecretParam}
+      Events:
+        Api: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: POST, Path: '/drops/{id}/queue' } }
+
+  QueueMeFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties: { EntryPoints: [src/handlers/queue-me.ts], Minify: true, Target: es2022, Sourcemap: true }
+    Properties:
+      Handler: queue-me.handler
+      ReservedConcurrentExecutions: !If [HasCap, !Ref ConcurrencyCap, !Ref AWS::NoValue]
+      Policies:
+        - Statement:
+            - { Effect: Allow, Action: dynamodb:GetItem, Resource: !GetAtt Table.Arn }
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TokenSecretParam}
+      Events:
+        Api: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: GET, Path: '/drops/{id}/queue/me' } }
+
+  ReserveFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties: { EntryPoints: [src/handlers/reserve.ts], Minify: true, Target: es2022, Sourcemap: true }
+    Properties:
+      Handler: reserve.handler
+      ReservedConcurrentExecutions: !If [HasCap, !Ref ConcurrencyCap, !Ref AWS::NoValue]
+      Policies:
+        - Statement:
+            # TransactWriteItems is authorised per item action; DeleteItem is for reclaiming an expired hold.
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem, dynamodb:PutItem, dynamodb:DeleteItem]
+              Resource: !GetAtt Table.Arn
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TokenSecretParam}
+      Events:
+        Api: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: POST, Path: '/drops/{id}/reserve' } }
+
+  CheckoutFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties: { EntryPoints: [src/handlers/checkout.ts], Minify: true, Target: es2022, Sourcemap: true }
+    Properties:
+      Handler: checkout.handler
+      ReservedConcurrentExecutions: !If [HasCap, !Ref ConcurrencyCap, !Ref AWS::NoValue]
+      Environment:
+        Variables:
+          QUEUE_URL: !Ref FulfilmentQueue
+      Policies:
+        - Statement:
+            - { Effect: Allow, Action: [dynamodb:GetItem, dynamodb:UpdateItem, dynamodb:PutItem], Resource: !GetAtt Table.Arn }
+            - { Effect: Allow, Action: sqs:SendMessage, Resource: !GetAtt FulfilmentQueue.Arn }
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TokenSecretParam}
+      Events:
+        Api: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: POST, Path: '/drops/{id}/checkout' } }
+
+  MyOrdersFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties: { EntryPoints: [src/handlers/my-orders.ts], Minify: true, Target: es2022, Sourcemap: true }
+    Properties:
+      Handler: my-orders.handler
+      ReservedConcurrentExecutions: !If [HasCap, !Ref ConcurrencyCap, !Ref AWS::NoValue]
+      Policies:
+        - Statement:
+            - { Effect: Allow, Action: dynamodb:Query, Resource: !GetAtt Table.Arn }
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TokenSecretParam}
+      Events:
+        Api: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /me/orders } }
+
+  # ---------- Background workers ----------
+  AdmitterFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties: { EntryPoints: [src/handlers/admitter.ts], Minify: true, Target: es2022, Sourcemap: true }
+    Properties:
+      Handler: admitter.handler
+      Timeout: 70 # 6 ticks, 10 s apart, plus slack; fired once a minute (EventBridge's minimum)
+      ReservedConcurrentExecutions: !If [HasCap, 1, !Ref AWS::NoValue] # overlap is harmless by design, but pointless
+      Environment:
+        Variables:
+          DROP_ID: !Ref DropId
+          BATCH_SIZE: !Ref BatchSize
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0 # a missed minute is replaced by the next one; retries would just pile up
+        MaximumEventAgeInSeconds: 60
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem, dynamodb:Query, dynamodb:DeleteItem]
+              Resource: !GetAtt Table.Arn
+      Events:
+        Tick: { Type: Schedule, Properties: { Schedule: rate(1 minute) } }
+
+  RestockFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties: { EntryPoints: [src/handlers/restock.ts], Minify: true, Target: es2022, Sourcemap: true }
+    Properties:
+      Handler: restock.handler
+      ReservedConcurrentExecutions: !If [HasCap, 2, !Ref AWS::NoValue]
+      Policies:
+        - Statement:
+            - { Effect: Allow, Action: [dynamodb:UpdateItem, dynamodb:PutItem], Resource: !GetAtt Table.Arn }
+            - { Effect: Allow, Action: sqs:SendMessage, Resource: !GetAtt DeadLetterQueue.Arn }
+      Events:
+        Stream:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt Table.StreamArn
+            StartingPosition: TRIM_HORIZON
+            BatchSize: 100
+            MaximumBatchingWindowInSeconds: 1
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            MaximumRetryAttempts: 10
+            DestinationConfig:
+              OnFailure:
+                Type: SQS
+                Destination: !GetAtt DeadLetterQueue.Arn # a restock that never succeeds must be visible (DLQ alarm)
+            # Only invoke for what the handler acts on: TTL deletes and META changes. Without this filter every
+            # reserve and queue join would invoke the function for nothing.
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"eventName": ["REMOVE"], "userIdentity": {"type": ["Service"]}}'
+                - Pattern: '{"dynamodb": {"Keys": {"SK": {"S": ["META"]}}}}'
+
+  FulfilFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties: { EntryPoints: [src/handlers/fulfil.ts], Minify: true, Target: es2022, Sourcemap: true }
+    Properties:
+      Handler: fulfil.handler
+      ReservedConcurrentExecutions: !If [HasCap, 2, !Ref AWS::NoValue]
+      Policies:
+        - Statement:
+            - { Effect: Allow, Action: [dynamodb:GetItem, dynamodb:PutItem], Resource: !GetAtt Table.Arn }
+      Events:
+        Queue:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt FulfilmentQueue.Arn
+            BatchSize: 10
+            FunctionResponseTypes: [ReportBatchItemFailures] # only failed messages are retried, then go to the DLQ
+            ScalingConfig: { MaximumConcurrency: 2 }
+
+  # ---------- Alarms ----------
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+
+  AlarmEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasEmail
+    Properties:
+      TopicArn: !Ref AlarmTopic
+      Protocol: email
+      Endpoint: !Ref AlarmEmail
+
+  OversellAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: remaining went below 0 on a drop. Must never fire.
+      Namespace: DropLine
+      MetricName: Oversell
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching # no data = no oversell
+      AlarmActions: [!Ref AlarmTopic]
+
+  DeadLetterAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A fulfilment message or a stream restock failed for good. Investigate the DLQ.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - { Name: QueueName, Value: !GetAtt DeadLetterQueue.QueueName }
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+Outputs:
+  ApiUrl:
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  TableName:
+    Value: !Ref Table
+  FulfilmentQueueUrl:
+    Value: !Ref FulfilmentQueue
+  DeadLetterQueueUrl:
+    Value: !Ref DeadLetterQueue

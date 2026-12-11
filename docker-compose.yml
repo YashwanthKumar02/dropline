@@ -1,0 +1,7 @@
+services:
+  dynamodb-local:
+    image: amazon/dynamodb-local:latest
+    # -inMemory: every restart starts clean, so no test leftovers. -sharedDb: one DB regardless of region/credentials.
+    command: -jar DynamoDBLocal.jar -inMemory -sharedDb
+    ports:
+      - "8000:8000"

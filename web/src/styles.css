@@ -1,0 +1,217 @@
+/* Self-hosted variable fonts (public/fonts): condensed display + a workhorse body face. */
+@font-face {
+  font-family: 'Big Shoulders Display'; font-weight: 100 900; font-display: swap;
+  src: url('/fonts/big-shoulders-display-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Big Shoulders Display'; font-weight: 100 900; font-display: swap;
+  src: url('/fonts/big-shoulders-display-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+20A0-20AB, U+20AD-20C4, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Archivo'; font-weight: 100 900; font-display: swap;
+  src: url('/fonts/archivo-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Archivo'; font-weight: 100 900; font-display: swap;
+  src: url('/fonts/archivo-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+20A0-20AB, U+20AD-20C4, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  --chalk: #f3f3ef;   /* page ground */
+  --panel: #e3e3dc;   /* the product's stage */
+  --ink: #000;
+  --muted: #55554f;   /* 6.9:1 on chalk */
+  --kerb: #ffd60a;    /* road-marking yellow: only for what moves you forward */
+  --stop: #d1281f;    /* only the last minute of a hold, and errors */
+
+  --display: 'Big Shoulders Display', 'Arial Narrow', sans-serif;
+  --bar-h: 3.5rem;
+
+  font-family: 'Archivo', system-ui, sans-serif;
+  font-size: 100%;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--chalk);
+  font-variant-numeric: tabular-nums;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+h1, h2, p, figure { margin: 0; }
+::selection { background: var(--kerb); color: var(--ink); }
+
+/* Visible focus everywhere, never removed: the flow must work with the keyboard alone. */
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+.bar :focus-visible { outline-color: var(--kerb); }
+h2:focus { outline: none; } /* headings receive focus programmatically on each step; they aren't controls */
+
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}
+
+/* ---- Top bar ---- */
+.bar {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; align-items: center; gap: 1.5rem;
+  min-height: var(--bar-h); padding: 0 clamp(1rem, 3vw, 2.5rem);
+  background: var(--ink); color: #fff;
+}
+.wordmark {
+  font-family: var(--display); font-weight: 900; font-size: 1.75rem;
+  text-transform: uppercase; letter-spacing: 0.01em; line-height: 1;
+}
+.demo { margin-right: auto; font-size: 0.8125rem; color: #c4c4bc; }
+.nav {
+  background: none; border: 0; color: #fff; min-height: 44px; padding: 0 0.25rem;
+  font-weight: 600; white-space: nowrap; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px;
+}
+.nav:hover { text-decoration-color: var(--kerb); }
+
+/* ---- Release page: the shoe owns the left, buying lives on the right ---- */
+.release {
+  display: grid; grid-template-columns: 7fr 5fr;
+  min-height: calc(100vh - var(--bar-h));
+}
+
+.shoe-panel {
+  position: sticky; top: var(--bar-h); height: calc(100vh - var(--bar-h));
+  display: grid; align-items: center; overflow: hidden;
+  background: var(--panel);
+}
+/* The kerb the shoe stands on: full panel width, outsole resting on it, model name behind. */
+.plinth {
+  position: relative; display: grid; justify-items: center; align-items: end;
+  border-bottom: 10px solid var(--ink); padding-top: 4rem;
+}
+/* Below the kerb: pavement, with the model name painted on it like a road marking. */
+.plinth::after {
+  content: ''; position: absolute; top: calc(100% + 10px); left: 0; right: 0; height: 100vh; background: #d6d6ce;
+}
+.model {
+  position: absolute; z-index: 1; top: calc(100% + 10px + 1.5rem); left: 0; right: 0; text-align: center;
+  font-family: var(--display); font-weight: 900; line-height: 0.9; text-transform: uppercase; white-space: nowrap;
+  font-size: clamp(3.5rem, 8vw, 7.5rem); color: #c3c3ba; user-select: none;
+}
+.shoe { position: relative; display: block; width: min(86%, 50rem); height: auto; }
+
+.buy {
+  display: grid; align-content: start; gap: 2rem;
+  padding: clamp(2rem, 5vh, 3.5rem) clamp(1.25rem, 3vw, 3rem) 4rem;
+}
+
+.product h1 {
+  font-family: var(--display); font-weight: 800; text-transform: uppercase;
+  font-size: clamp(2.25rem, 3.4vw, 3.25rem); line-height: 0.95; letter-spacing: 0.005em;
+}
+.facts { display: flex; gap: 1.25rem; margin-top: 0.75rem; font-size: 1.125rem; font-weight: 600; }
+.facts span + span { font-weight: 700; }
+
+/* The flow is a real sequence, so it's numbered. */
+.steps {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 0; padding: 0;
+  list-style: none; counter-reset: step; font-size: 0.875rem; color: var(--muted);
+}
+.steps li { padding: 0.5rem 0.5rem 0 0; line-height: 1.3; border-top: 4px solid #c9c9c1; counter-increment: step; }
+.steps li::before { content: counter(step) '. '; }
+.steps li.past { border-top-color: var(--ink); color: var(--ink); }
+.steps li[aria-current='step'] { border-top: 8px solid var(--kerb); padding-top: 0.25rem; color: var(--ink); font-weight: 600; }
+
+.stage { display: grid; gap: 1.25rem; justify-items: start; }
+.stage h2 {
+  font-family: var(--display); font-weight: 900; text-transform: uppercase;
+  font-size: clamp(3rem, 5.6vw, 5.75rem); line-height: 0.88; letter-spacing: 0;
+  text-wrap: balance;
+}
+.stage p { max-width: 48ch; }
+
+.countdown, .hold {
+  display: block; font-family: var(--display); font-weight: 900; line-height: 0.85;
+  font-size: clamp(5rem, 10vw, 9rem); font-variant-numeric: tabular-nums;
+}
+.opens { font-weight: 600; display: grid; gap: 0.25rem; }
+.hold.urgent { color: var(--stop); }
+
+/* ---- Buttons ---- */
+button { font: inherit; cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+.primary, .secondary {
+  min-height: 56px; padding: 0 2rem; border: 2px solid var(--ink); border-radius: 0;
+  font-weight: 600; font-size: 1.0625rem;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+.primary { background: var(--kerb); color: var(--ink); min-width: 16rem; }
+.primary:hover:not(:disabled) { background: var(--ink); color: var(--kerb); }
+.secondary { background: transparent; color: var(--ink); }
+.secondary:hover:not(:disabled) { background: var(--ink); color: #fff; }
+.primary:disabled, .secondary:disabled { background: #d8d8d0; color: var(--muted); border-color: #b8b8b0; }
+
+/* ---- The line: a lane. Yellow = everyone let in so far; the black post at the end is you. ---- */
+.line { width: 100%; display: grid; gap: 0.5rem; }
+.track { position: relative; height: 16px; background: #c9c9c1; margin: 2rem 0 0.75rem; }
+.fill {
+  height: 100%; background: var(--kerb);
+  transition: width 900ms cubic-bezier(0.16, 1, 0.3, 1); /* moves when a batch is let in: motion that shows change */
+}
+.you {
+  position: absolute; right: 0; bottom: calc(100% + 10px);
+  font-size: 0.875rem; font-weight: 600;
+}
+.you::after {
+  content: ''; position: absolute; right: 0; top: calc(100% + 2px);
+  width: 6px; height: 34px; background: var(--ink);
+}
+.ahead { font-family: var(--display); font-weight: 800; font-size: 2.25rem; line-height: 1; }
+.ticket { color: var(--muted); }
+.opens ~ .line .ahead { font-family: inherit; font-size: 1.125rem; font-weight: 600; text-transform: none; }
+
+.error {
+  padding: 0.875rem 1rem; border: 2px solid var(--stop);
+  background: #fde9e7; color: #a11d16;
+}
+
+.mono-id { font-variant-numeric: tabular-nums; font-weight: 600; }
+
+/* Confirmation: a receipt between two rules, order number in poster type. */
+.receipt { width: 100%; margin: 0; border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink); }
+.receipt div { display: grid; grid-template-columns: 8rem 1fr; gap: 1rem; padding: 0.625rem 0; align-items: baseline; }
+.receipt div + div { border-top: 1px solid #c9c9c1; }
+.receipt dt { color: var(--muted); font-size: 0.875rem; }
+.receipt dd { margin: 0; font-weight: 600; }
+.receipt-no dd { font-family: var(--display); font-weight: 900; font-size: clamp(2.5rem, 4vw, 3.5rem); line-height: 1; }
+
+/* ---- My orders ---- */
+.orders-view { max-width: 56rem; margin: 0 auto; padding: 3rem clamp(1.25rem, 3vw, 3rem) 5rem; }
+.orders-view .stage h2 { font-size: clamp(3rem, 7vw, 5rem); }
+.orders { list-style: none; margin: 1rem 0 0; padding: 0; width: 100%; border-bottom: 2px solid var(--ink); }
+.orders li {
+  display: grid; grid-template-columns: 1fr 6rem auto auto auto; gap: 1.5rem; align-items: baseline;
+  padding: 1rem 0; border-top: 2px solid var(--ink);
+}
+.orders .item { font-family: var(--display); font-weight: 800; font-size: 1.5rem; line-height: 1.1; text-transform: uppercase; }
+.orders li span:nth-child(4) { font-weight: 600; }
+
+/* ---- Small screens: shoe on top, buying below ---- */
+@media (max-width: 56rem) {
+  .release { grid-template-columns: 1fr; }
+  .model { display: none; } /* the product name is right below; once is enough on a phone */
+  .shoe-panel { position: relative; top: 0; height: 42vh; min-height: 15rem; }
+  .stage h2 { font-size: clamp(2.75rem, 13vw, 4.5rem); }
+}
+@media (max-width: 34rem) {
+  .bar { gap: 0.75rem; }
+  .demo { font-size: 0.75rem; line-height: 1.3; }
+  .primary { width: 100%; min-width: 0; }
+  .steps { font-size: 0.75rem; }
+  .orders li { grid-template-columns: 1fr auto; gap: 0.25rem 1rem; }
+  .orders .item { grid-column: 1 / -1; }
+  .receipt div { grid-template-columns: 6.5rem 1fr; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fill, .primary, .secondary { transition: none; }
+}

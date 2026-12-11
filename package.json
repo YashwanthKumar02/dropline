@@ -1,0 +1,27 @@
+{
+  "name": "dropline",
+  "private": true,
+  "workspaces": [
+    "api",
+    "web"
+  ],
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "npm run test --workspace api",
+    "test:int": "npm run test:int --workspace api",
+    "load:verify": "esbuild load/verify.ts --bundle --platform=node --outfile=load/dist/verify.js --log-level=warning && node load/dist/verify.js"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/aws-lambda": "^8.10.165",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^22.20.8",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.16.0",
+    "jest": "^30.5.2",
+    "ts-jest": "^29.4.15",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.75.0"
+  }
+}
