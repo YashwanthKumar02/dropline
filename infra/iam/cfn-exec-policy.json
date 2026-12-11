@@ -2,6 +2,18 @@
   "Version": "2012-10-17",
   "Statement": [
     {
+      "Sid": "ExpandSamTransform",
+      "Effect": "Allow",
+      "Action": "cloudformation:CreateChangeSet",
+      "Resource": "arn:aws:cloudformation:REGION:aws:transform/Serverless-2016-10-31"
+    },
+    {
+      "Sid": "ReadFunctionZipsForLambdaCreate",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::SAM_BUCKET/*"
+    },
+    {
       "Sid": "Functions",
       "Effect": "Allow",
       "Action": "lambda:*",
