@@ -5,32 +5,51 @@ the table). Nothing is estimated. Anything not measured says **not measured**.
 
 ## Deployed stage (AWS)
 
-**Status: not run yet.** The stack hasn't been deployed; fill this section from a real run.
+**Status: run 1 done (2026-12-12).** Every number below is copied from `load/report.mjs`, `npm run load:verify` or
+CloudWatch for the run window. Nothing is estimated.
 
 | Field | Value |
 |---|---|
-| Date | not measured |
-| Region | not measured |
-| Stack parameters | not measured (copy `parameter_overrides` from infra/samconfig.toml, incl. ConcurrencyCap) |
-| k6 machine and network | not measured (e.g. laptop on home broadband) |
-| Command | `DROP_ID=<id> make load` (k6 in Docker: `grafana/k6 run --summary-export ... load/drop.js`, defaults VUS=500, RAMP=1m, HOLD=2m) |
+| Date | 2026-12-12 |
+| Region | ap-southeast-2 (Sydney) |
+| Stack parameters | Stage=dev DropId=demo BatchSize=100 ConcurrencyCap=0 (no reserved concurrency) |
+| Account Lambda concurrency limit | **10** (new-account default; `aws lambda get-account-settings`) |
+| k6 machine and network | Windows 11 laptop in Hyderabad, home broadband, k6 in Docker (India to Sydney adds ~250 ms per request) |
+| Command | `docker run grafana/k6 run -e API_URL=<ApiUrl> -e DROP_ID=demo --summary-export=... /load/drop.js` (defaults: VUS=500, RAMP=1m, HOLD=2m) |
 
 | Endpoint | Requests | p50 | p95 | p99 |
 |---|---|---|---|---|
-| session | not measured | not measured | not measured | not measured |
-| join_queue | not measured | not measured | not measured | not measured |
-| queue_me | not measured | not measured | not measured | not measured |
-| reserve | not measured | not measured | not measured | not measured |
-| checkout | not measured | not measured | not measured | not measured |
+| session | 42612 | 258.3 ms | 271.4 ms | 286.8 ms |
+| join_queue | 8380 | 262.0 ms | 313.1 ms | 357.5 ms |
+| queue_me | 8618 | 261.4 ms | 295.1 ms | 346.6 ms |
+| reserve | 2436 | 262.9 ms | 314.0 ms | 600.7 ms |
+| checkout | 969 | 264.1 ms | 392.7 ms | 1269.4 ms |
+
+Latencies include every response (throttled ones too) and the ~250 ms India-to-Sydney round trip.
 
 | Measure | Value |
 |---|---|
-| Request rate | not measured |
-| Error rate (429, 5xx, network) | not measured |
-| Journeys: bought / sold out / never admitted / other | not measured |
-| Oversells (`load:verify`) | not measured |
-| Invariant checks (`load:verify`) | not measured |
+| Total requests | 63015 in ~3.6 min |
+| Request rate | 290.5 req/s |
+| Peak virtual users | 500 |
+| Error rate (429, 5xx, network; 409 counts as success) | 77.06% (see "Why so many errors") |
+| Journeys: bought / sold out / never admitted / other | 383 / 315 / 0 / 41910 |
+| Oversells (`load:verify`) | **0** |
+| Invariant checks (`load:verify`) | all 4 PASS: totalStock 500, remaining 0, HELD 117, CONFIRMED 383, orders 383 |
+| Lambda (CloudWatch, run window) | 14882 invocations, **0 errors**, 25465 throttles, max 10 concurrent |
+| API Gateway (CloudWatch, run window) | 62292 requests, 23290 4xx, 24957 5xx |
 | Oversell alarm state after the run | not measured |
+
+### Why so many errors
+
+The account allows only 10 concurrent Lambda executions, so Lambda throttled 25,465 invocations (returned as 5xx),
+and API Gateway's 200 rps limit returned 429s on purpose. Failed shoppers retried at once, which is why "other
+failure" journeys are so many. The point of the run held: **under heavy throttling, stock stayed exact (0 oversells,
+every invariant passed) and no Lambda errored.** The 117 HELD units are holds whose checkout was throttled; they
+expire and go back on sale through the TTL + Streams restock.
+
+Next run: ask AWS Service Quotas to raise Lambda concurrent executions (1,000 is the usual default), set
+ConcurrencyCap back to 20 or more, seed a fresh drop, and rerun to measure throughput without the account cap.
 
 ### How to run it and fill this in
 
